@@ -249,6 +249,13 @@
   <div id="secondaryCardListUI" style="margin-top:10px;"></div>
 </div>
 
+<!-- ===== Card columns ===== -->
+<div class="panel">
+  <h2>Card Columns (overlapping lists)</h2>
+  <p style="font-size:12px; color:#999; margin:0 0 10px;">Two labeled columns of overlapping cards that you can keep adding to. Each card shows a strip of its top edge (the name bar) and the newest card sits at the bottom in full. Drag the <b>Overlap</b> slider from 0 (cards completely stacked) up to 100px of each card showing. Always visible, independent of the main Cards/Slides/Images mode.</p>
+  <div id="columnsUI"></div>
+</div>
+
 <!-- ===== Card pairs editor ===== -->
 <div class="panel">
   <h2>Card Pairs (side by side)</h2>
@@ -918,6 +925,8 @@
           sel.appendChild(opt);
         });
       });
+      window.SETS_HTML = setSelect.innerHTML;
+      document.dispatchEvent(new Event('setsLoaded'));
     })
     .catch(() => {
       [setSelect, secondarySetSelect, groupSetSelect].forEach(sel => {
@@ -1260,6 +1269,196 @@
   secondaryCardsRef.on('value', (snap) => {
     SECONDARY_CARD_LIST = snap.val() || [];
     renderSecondaryCardListUI();
+  });
+
+  // ===== Card columns editor =====
+  // Two labeled columns of overlapping cards. Stored under <root>/columns/{left,right}.
+  const COL_KEYS = ['left', 'right'];
+  const COL_TITLES = { left: 'Column 1', right: 'Column 2' };
+  const COL_DEFAULT = {
+    left:  { enabled: false, label: 'Column 1', labelColor: '#f4c04a', labelSize: 32, labelBgEnabled: false, labelBgColor: '#0a0c14', labelBgOpacity: 0.85, centerX: 220, topY: 140, cardWidth: 260, overlap: 40, cards: [] },
+    right: { enabled: false, label: 'Column 2', labelColor: '#f4c04a', labelSize: 32, labelBgEnabled: false, labelBgColor: '#0a0c14', labelBgOpacity: 0.85, centerX: 560, topY: 140, cardWidth: 260, overlap: 40, cards: [] }
+  };
+  const columnsRef = db.ref(ROOT + '/columns');
+  let COLUMNS = {};
+  const colUI = {};
+
+  function colCfg(key) { return Object.assign({}, COL_DEFAULT[key], COLUMNS[key] || {}); }
+  function colCards(key) {
+    const c = COLUMNS[key] && COLUMNS[key].cards;
+    return Array.isArray(c) ? c : (c ? Object.values(c) : []);
+  }
+  function colSetCards(key, arr) { columnsRef.child(key).child('cards').set(arr.length ? arr : null); }
+  function colUpdate(key, patch) { columnsRef.child(key).update(patch); }
+
+  const COL_SLIDERS = [
+    { f: 'centerX',   label: 'Center X',                              min: 0,   max: 1920, fmt: v => v },
+    { f: 'topY',      label: 'Top Y',                                 min: 0,   max: 1080, fmt: v => v },
+    { f: 'cardWidth', label: 'Card size (width)',                     min: 100, max: 500,  fmt: v => v + 'px' },
+    { f: 'overlap',   label: 'Overlap: visible strip of each card',   min: 0,   max: 100,  fmt: v => (+v === 0 ? '0px (fully stacked)' : v + 'px') },
+    { f: 'labelSize', label: 'Label text size',                       min: 14,  max: 80,   fmt: v => v + 'px' }
+  ];
+
+  function buildColumnUI(key) {
+    const box = document.createElement('div');
+    box.className = 'subPanel';
+    box.innerHTML =
+      '<h3>' + COL_TITLES[key] + '</h3>' +
+      '<div class="checkRow"><input type="checkbox" data-r="enabled"> Show this column</div>' +
+      '<input type="text" data-r="label" placeholder="Column label, e.g. Hits">' +
+      '<div class="colorRow"><input type="color" data-r="labelColor" value="#f4c04a"><label>Label color</label></div>' +
+      '<div class="checkRow"><input type="checkbox" data-r="labelBgEnabled"> Label background</div>' +
+      '<div class="colorRow"><input type="color" data-r="labelBgColor" value="#0a0c14"><label>Label background color</label></div>' +
+      '<div class="sliderRow"><label>Label background opacity <span class="val" data-v="labelBgOpacity">85%</span></label>' +
+        '<input type="range" min="0" max="100" value="85" data-r="labelBgOpacity"></div>' +
+      '<div data-r="sliders"></div>' +
+      '<h3>Add cards</h3>' +
+      '<input type="text" data-r="name" placeholder="Card name, e.g. Sol Ring">' +
+      '<button class="small" data-r="addName">Add card</button>' +
+      '<select data-r="set"><option>Loading sets...</option></select>' +
+      '<input type="text" data-r="number" placeholder="Collector number, e.g. 142">' +
+      '<button class="small" data-r="addNumber">Add by number</button>' +
+      '<textarea rows="3" data-r="bulk" placeholder="Or paste collector numbers (same set), one per line"></textarea>' +
+      '<button class="small" data-r="addBulk">Add all</button>' +
+      '<div data-r="status" style="font-size:12px; color:#999; margin-bottom:6px;"></div>' +
+      '<div data-r="list" style="margin-top:6px;"></div>' +
+      '<button class="small" data-r="removeLast">Remove last card</button> ' +
+      '<button class="small danger" data-r="clear">Clear column</button>';
+    const q = (r) => box.querySelector('[data-r="' + r + '"]');
+    const ui = { box, q, sliders: {} };
+
+    COL_SLIDERS.forEach(s => {
+      const row = document.createElement('div');
+      row.className = 'sliderRow';
+      row.innerHTML = '<label>' + s.label + ' <span class="val"></span></label><input type="range" min="' + s.min + '" max="' + s.max + '" step="1">';
+      const input = row.querySelector('input'), val = row.querySelector('.val');
+      input.addEventListener('input', () => { val.textContent = s.fmt(input.value); colUpdate(key, { [s.f]: +input.value }); });
+      q('sliders').appendChild(row);
+      ui.sliders[s.f] = { input, val, def: s };
+    });
+
+    q('enabled').addEventListener('change', () => colUpdate(key, { enabled: q('enabled').checked }));
+    q('label').addEventListener('input', () => colUpdate(key, { label: q('label').value }));
+    q('labelColor').addEventListener('input', () => colUpdate(key, { labelColor: q('labelColor').value }));
+    q('labelBgEnabled').addEventListener('change', () => colUpdate(key, { labelBgEnabled: q('labelBgEnabled').checked }));
+    q('labelBgColor').addEventListener('input', () => colUpdate(key, { labelBgColor: q('labelBgColor').value }));
+    q('labelBgOpacity').addEventListener('input', () => {
+      box.querySelector('[data-v="labelBgOpacity"]').textContent = q('labelBgOpacity').value + '%';
+      colUpdate(key, { labelBgOpacity: (+q('labelBgOpacity').value) / 100 });
+    });
+
+    q('addName').addEventListener('click', () => {
+      const name = q('name').value.trim();
+      if (!name) return;
+      colSetCards(key, colCards(key).concat([name]));
+      q('name').value = '';
+      q('name').focus();
+    });
+    q('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') q('addName').click(); });
+
+    q('addNumber').addEventListener('click', async () => {
+      const set = q('set').value, number = q('number').value.trim();
+      if (!set || !number) { q('status').textContent = 'Pick a set and enter a number.'; return; }
+      q('status').textContent = 'Looking up...';
+      try {
+        const res = await fetch('https://api.scryfall.com/cards/' + encodeURIComponent(set) + '/' + encodeURIComponent(number));
+        if (!res.ok) throw new Error('not found');
+        const data = await res.json();
+        colSetCards(key, colCards(key).concat([{ set, number, name: data.name }]));
+        q('number').value = '';
+        q('number').focus();
+        q('status').textContent = 'Added: ' + data.name;
+        setTimeout(() => { q('status').textContent = ''; }, 2500);
+      } catch (e) {
+        q('status').textContent = 'Not found. Check the set and number.';
+      }
+    });
+    q('number').addEventListener('keydown', (e) => { if (e.key === 'Enter') q('addNumber').click(); });
+
+    q('addBulk').addEventListener('click', async () => {
+      const set = q('set').value;
+      if (!set || !q('bulk').value.trim()) { q('status').textContent = 'Pick a set and paste some numbers.'; return; }
+      q('addBulk').disabled = true;
+      const { entries, failed } = await fetchCardsBulk(set, q('bulk').value, q('status'));
+      if (entries.length) colSetCards(key, colCards(key).concat(entries));
+      q('status').textContent = 'Added ' + entries.length + ' card(s).' + (failed.length ? ' Not found: ' + failed.join(', ') : '');
+      if (entries.length) q('bulk').value = '';
+      q('addBulk').disabled = false;
+    });
+
+    q('removeLast').addEventListener('click', () => { const l = colCards(key); if (l.length) colSetCards(key, l.slice(0, -1)); });
+    q('clear').addEventListener('click', () => {
+      if (colCards(key).length && confirm('Remove all cards from ' + (colCfg(key).label || COL_TITLES[key]) + '?')) colSetCards(key, []);
+    });
+
+    return ui;
+  }
+
+  function renderColumnCardList(key) {
+    const list = colUI[key].q('list');
+    list.innerHTML = '';
+    colCards(key).forEach((entry, i) => {
+      const row = document.createElement('div');
+      row.className = 'listItem';
+      row.draggable = true;
+      const handle = document.createElement('span');
+      handle.textContent = '☰'; handle.style.flex = '0'; handle.style.marginRight = '8px'; handle.style.color = '#666';
+      const label = document.createElement('span');
+      label.textContent = (i + 1) + '. ' + cardLabel(entry);
+      const del = document.createElement('button');
+      del.className = 'small'; del.textContent = 'Remove';
+      del.addEventListener('click', () => { const u = colCards(key).slice(); u.splice(i, 1); colSetCards(key, u); });
+      row.appendChild(handle); row.appendChild(label); row.appendChild(del);
+      let dragFrom = null;
+      row.addEventListener('dragstart', () => { dragFrom = i; row.classList.add('dragging'); });
+      row.addEventListener('dragend', () => row.classList.remove('dragging'));
+      row.addEventListener('dragover', (e) => e.preventDefault());
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (dragFrom === null || dragFrom === i) return;
+        const u = colCards(key).slice();
+        const [m] = u.splice(dragFrom, 1);
+        u.splice(i, 0, m);
+        colSetCards(key, u);
+      });
+      list.appendChild(row);
+    });
+  }
+
+  function reflectColumn(key) {
+    const ui = colUI[key], c = colCfg(key), q = ui.q;
+    const active = document.activeElement;
+    const setVal = (el, v) => { if (el !== active) el.value = v; };
+    q('enabled').checked = !!c.enabled;
+    setVal(q('label'), c.label || '');
+    setVal(q('labelColor'), c.labelColor);
+    q('labelBgEnabled').checked = !!c.labelBgEnabled;
+    setVal(q('labelBgColor'), c.labelBgColor);
+    setVal(q('labelBgOpacity'), Math.round(c.labelBgOpacity * 100));
+    ui.box.querySelector('[data-v="labelBgOpacity"]').textContent = Math.round(c.labelBgOpacity * 100) + '%';
+    COL_SLIDERS.forEach(s => {
+      const sl = ui.sliders[s.f];
+      setVal(sl.input, c[s.f]);
+      sl.val.textContent = s.fmt(c[s.f]);
+    });
+    ui.box.querySelector('h3').textContent = (c.label || COL_TITLES[key]) + ' (' + colCards(key).length + ' cards)';
+    renderColumnCardList(key);
+  }
+
+  COL_KEYS.forEach(key => {
+    colUI[key] = buildColumnUI(key);
+    document.getElementById('columnsUI').appendChild(colUI[key].box);
+  });
+  function fillColumnSetSelects() {
+    if (!window.SETS_HTML) return;
+    COL_KEYS.forEach(key => { const sel = colUI[key].q('set'); const keep = sel.value; sel.innerHTML = window.SETS_HTML; if (keep) sel.value = keep; });
+  }
+  document.addEventListener('setsLoaded', fillColumnSetSelects);
+  fillColumnSetSelects();
+
+  columnsRef.on('value', (snap) => {
+    COLUMNS = snap.val() || {};
+    COL_KEYS.forEach(reflectColumn);
   });
 
   // ===== Slide list editor =====
