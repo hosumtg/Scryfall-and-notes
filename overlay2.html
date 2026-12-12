@@ -97,6 +97,42 @@
   .secondaryCardImg { display: block; max-width: 260px; width: 100%; border-radius: 14px; box-shadow: 0 6px 18px rgba(0,0,0,0.6); }
   .secondaryCardLoading { color: #f4c04a; font-size: 15px; text-align: center; padding: 14px; width: 260px; }
 
+  /* ===== Card columns (overlapping stacks with a label, can grow forever) ===== */
+  .colZone {
+    position: absolute;
+    left: 220px; top: 140px;
+    width: max-content;
+    transform: translateX(-50%);
+    display: none;
+  }
+  .colLabel {
+    width: fit-content;
+    margin: 0 auto 10px;
+    padding: 6px 22px;
+    border-radius: 12px;
+    font-family: var(--slide-font-family);
+    font-weight: 700;
+    font-size: 32px;
+    color: #f4c04a;
+    white-space: nowrap;
+    text-align: center;
+  }
+  .colStack { position: relative; margin: 0 auto; }
+  .colCard {
+    position: absolute; left: 0; top: 0; width: 100%;
+    transition: top 0.25s ease, opacity 0.3s ease;
+  }
+  .colCard img {
+    display: block; width: 100%; height: auto;
+    border-radius: 4.6% / 3.3%;
+    box-shadow: 0 -3px 10px rgba(0,0,0,0.55);
+  }
+  .colMissing {
+    display: none; box-sizing: border-box; width: 100%; aspect-ratio: 745 / 1040;
+    border-radius: 12px; background: rgba(10,12,20,0.85); color: #f4c04a;
+    font-size: 16px; text-align: center; padding: 16px;
+  }
+
   /* ===== Topic header (optional, stays up while you talk about a topic) ===== */
   #headerZone {
     position: absolute;
@@ -196,6 +232,9 @@
       </div>
     </div>
   </div>
+
+  <div id="colZone_left" class="colZone"><div class="colLabel"></div><div class="colStack"></div></div>
+  <div id="colZone_right" class="colZone"><div class="colLabel"></div><div class="colStack"></div></div>
 
   <div id="headerZone"><div id="headerInner"></div></div>
 
@@ -599,6 +638,78 @@
     SECONDARY_CARDS = snap.val() || [];
     preloadNewCards(SECONDARY_CARDS);
     renderSecondary();
+  });
+
+  /* ============ Card columns — two labeled stacks of overlapping cards ============ */
+  // "overlap" = how many pixels of each card stay visible (0 = fully stacked, 100 = 100px strip).
+  // The newest card sits at the bottom of the stack and is shown in full.
+  const COL_ASPECT = 1040 / 745;   // Scryfall card image height / width
+  const COL_DEFAULT = {
+    left:  { enabled: false, label: 'Column 1', labelColor: '#f4c04a', labelSize: 32, labelBgEnabled: false, labelBgColor: '#0a0c14', labelBgOpacity: 0.85, centerX: 220, topY: 140, cardWidth: 260, overlap: 40, cards: [] },
+    right: { enabled: false, label: 'Column 2', labelColor: '#f4c04a', labelSize: 32, labelBgEnabled: false, labelBgColor: '#0a0c14', labelBgOpacity: 0.85, centerX: 560, topY: 140, cardWidth: 260, overlap: 40, cards: [] }
+  };
+  function renderColumn(key, cfg) {
+    const c = Object.assign({}, COL_DEFAULT[key], cfg || {});
+    let cards = c.cards;
+    cards = Array.isArray(cards) ? cards : (cards ? Object.values(cards) : []);
+    const zone = document.getElementById('colZone_' + key);
+    const labelEl = zone.querySelector('.colLabel');
+    const stack = zone.querySelector('.colStack');
+
+    zone.style.left = c.centerX + 'px';
+    zone.style.top = c.topY + 'px';
+    zone.style.display = (c.enabled && (cards.length || c.label)) ? 'block' : 'none';
+
+    labelEl.textContent = c.label || '';
+    labelEl.style.display = c.label ? 'block' : 'none';
+    labelEl.style.fontSize = c.labelSize + 'px';
+    labelEl.style.color = c.labelColor;
+    labelEl.style.background = c.labelBgEnabled ? hexToRgba(c.labelBgColor, c.labelBgOpacity) : 'transparent';
+
+    const w = +c.cardWidth, ov = +c.overlap;
+    const cardH = Math.round(w * COL_ASPECT);
+    stack.style.width = w + 'px';
+    stack.style.height = cards.length ? ((cards.length - 1) * ov + cardH) + 'px' : '0px';
+
+    // Reuse existing card elements (matched by position + card) so adding a card doesn't make the rest flicker.
+    while (stack.children.length > cards.length) stack.removeChild(stack.lastChild);
+    cards.forEach((entry, i) => {
+      let el = stack.children[i];
+      const k = cardCacheKey(entry);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'colCard';
+        el.innerHTML = '<img alt=""><div class="colMissing"></div>';
+        stack.appendChild(el);
+      }
+      el.style.top = (i * ov) + 'px';
+      el.style.zIndex = i + 1;
+      if (el.dataset.key !== k) {
+        el.dataset.key = k;
+        const img = el.querySelector('img');
+        const miss = el.querySelector('.colMissing');
+        img.style.display = 'block'; miss.style.display = 'none';
+        if (cardImageCache[k]) { img.src = cardImageCache[k]; }
+        else {
+          img.removeAttribute('src');
+          fetchCardImage(entry).then(url => { if (el.dataset.key === k) img.src = url; })
+            .catch(() => {
+              if (el.dataset.key !== k) return;
+              img.style.display = 'none';
+              miss.textContent = 'Card not found: ' + cardDisplayName(entry);
+              miss.style.display = 'block';
+            });
+        }
+      }
+    });
+  }
+  db.ref(ROOT + '/columns').on('value', (snap) => {
+    const v = snap.val() || {};
+    ['left', 'right'].forEach(key => {
+      const list = v[key] && v[key].cards;
+      if (list) preloadNewCards(Array.isArray(list) ? list : Object.values(list));
+      renderColumn(key, v[key]);
+    });
   });
 
   db.ref(ROOT + '/slides').on('value', (snap) => {
