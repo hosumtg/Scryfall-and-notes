@@ -433,7 +433,9 @@
     }
 
     groupCardsRow.innerHTML = '';
-    const rowSizes = splitIntoRows(entry.cards.length);
+    // An explicit row layout (e.g. [3, 3]) wins when it matches the card count; otherwise auto-split.
+    const customRows = Array.isArray(entry.rows) && entry.rows.every(n => n > 0) && entry.rows.reduce((a, b) => a + b, 0) === entry.cards.length;
+    const rowSizes = customRows ? entry.rows : splitIntoRows(entry.cards.length);
     const slots = [];
     rowSizes.forEach(size => {
       const rowEl = document.createElement('div');
